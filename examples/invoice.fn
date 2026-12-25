@@ -1,0 +1,52 @@
+# Totals an invoice and splits it between people without losing a cent.
+#
+#     faun run examples/invoice.fn
+
+package {uses: {numbers: "../src/numbers"}}
+
+import numbers {Decimal}
+
+Line = {name: Str, price: Decimal, quantity: Nat}
+
+lines : List(Line)
+lines = [
+  {name: "Notebook", price: Decimal.of_parts(495, 2), quantity: 3},
+  {name: "Fountain pen", price: Decimal.of_parts(3250, 2), quantity: 1},
+]
+
+tax_rate : Decimal
+tax_rate = Decimal.of_parts(825, 4)
+
+net : List(Line) -> Decimal
+net(lines) -> lines.map(|line| line.price * Decimal.of_nat(line.quantity)).sum()
+expect net(lines) == Decimal.of_parts(4735, 2)
+
+tax : Decimal -> Decimal
+tax(amount) -> (amount * tax_rate).round(2, HalfEven)
+expect tax(net(lines)) == Decimal.of_parts(391, 2)
+
+# Each share is a whole number of cents. The first ones get the cents left over.
+split : (Decimal, Nat) -> List(Decimal)
+split(total, people) -> (
+  cent = Decimal.of_parts(1, 2)
+  share = total.divide(Decimal.of_nat(people), 2, Floor)
+  left = total - share * Decimal.of_nat(people)
+  List.range(people).map(|person|
+    if cent * Decimal.of_nat(person) < left then share + cent else share
+  )
+)
+expect split(Decimal.of_nat(10), 3).map(.to_fixed(2)) == ["3.34", "3.33", "3.33"]
+expect split(Decimal.of_parts(5126, 2), 3).sum() == Decimal.of_parts(5126, 2)
+
+main!(host) -> (
+  lines.each!(|{name, price, quantity}|
+    host.println!("${quantity} x ${name} at ${price.to_fixed(2)}")
+  )
+  amount = net(lines)
+  total = amount + tax(amount)
+  host.println!("Tax: ${tax(amount).to_fixed(2)}")
+  host.println!("Total: ${total.to_fixed(2)}")
+  shares = split(total, 3).map(.to_fixed(2)).join(", ")
+  host.println!("Between three: ${shares}")
+  host.exit!(0)
+)

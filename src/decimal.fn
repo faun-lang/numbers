@@ -1,0 +1,480 @@
+# Decimal numbers with any number of digits.
+
+import rounding {Rounding, divide_rounded}
+
+export {Decimal}
+
+# A decimal number, such as a price or a measurement, with any number of
+# digits on either side of its point.
+#
+# Sums, differences and products are exact. Division, roots and rounding say
+# how many decimal places to keep and which way to round. A decimal is a
+# value and not a spelling, so 1.50 equals 1.5 and is written `1.5`. Use
+# `to_fixed` to write a set number of places.
+#
+# The value is the coefficient over 10 to the power of the places. Trailing
+# zeros may be left in both, so any method that would show them drops them.
+Decimal : {coefficient: Int, places: Nat}.(
+  # The number 0.
+  zero : Decimal
+  zero = of_int(0)
+  expect Decimal.zero.inspect() == "0"
+
+  # The number 1.
+  one : Decimal
+  one = of_int(1)
+  expect Decimal.one.inspect() == "1"
+
+  # Creates the decimal with the given digits, of which `places` are after the
+  # point.
+  #
+  # Two places read a price in cents.
+  of_parts : (Int, Nat) -> Decimal
+  of_parts(digits, places) -> Decimal({coefficient: digits, places})
+  expect Decimal.of_parts(1999, 2).inspect() == "19.99"
+  expect Decimal.of_parts(-5, 3).inspect() == "-0.005"
+
+  # Parses a decimal from text, such as `-12.50` or `1.5e-7`.
+  #
+  # Accepts one leading `+` or `-`, digits with at most one point among them,
+  # and an exponent after `e` or `E`. Returns `Error(Malformed)` for anything
+  # else, and `Error(TooBig)` for an exponent beyond 9999 in either direction,
+  # since a few characters could then fill the memory. See also `from_utf8`.
+  from_str : Str -> Result(Decimal, [Malformed, TooBig])
+  from_str(text) -> from_utf8(text.to_utf8())
+  expect Decimal.from_str("-12.50") == Ok(Decimal.of_parts(-125, 1))
+  expect Decimal.from_str("1.5e-7") == Ok(Decimal.of_parts(15, 8))
+  expect Decimal.from_str("1,50") == Error(Malformed)
+  expect Decimal.from_str("1e10000") == Error(TooBig)
+
+  # Parses a decimal from bytes, as `from_str` does from text.
+  from_utf8 : List(U8) -> Result(Decimal, [Malformed, TooBig])
+  from_utf8(['-', *digits]) -> parse_unsigned(digits).map(.neg())
+  from_utf8(['+', *digits]) -> parse_unsigned(digits)
+  from_utf8(digits) -> parse_unsigned(digits)
+  expect Decimal.from_utf8("0.25".to_utf8()) == Ok(Decimal.of_parts(25, 2))
+  expect Decimal.from_utf8([]) == Error(Malformed)
+
+  # Converts a natural to a decimal, which always fits.
+  of_nat : Nat -> Decimal
+  of_nat(n) -> of_int(Int.of_nat(n))
+  expect Decimal.of_nat(3).inspect() == "3"
+
+  # Returns the natural as a decimal in `Ok`. This conversion always succeeds.
+  #
+  # Generic code can require `from_nat` even for types that represent only
+  # some naturals. See also `of_nat`.
+  from_nat : Nat -> Result(Decimal, [])
+  from_nat(n) -> Ok(of_nat(n))
+  expect Decimal.from_nat(3) == Ok(Decimal.of_nat(3))
+
+  # Converts an integer to a decimal, which always fits.
+  of_int : Int -> Decimal
+  of_int(n) -> Decimal({coefficient: n, places: 0})
+  expect Decimal.of_int(-3).inspect() == "-3"
+
+  # Returns the integer as a decimal in `Ok`. This conversion always succeeds.
+  #
+  # Generic code can require `from_int` even for types that represent only
+  # some integers. See also `of_int`.
+  from_int : Int -> Result(Decimal, [])
+  from_int(n) -> Ok(of_int(n))
+  expect Decimal.from_int(-3) == Ok(Decimal.of_int(-3))
+
+  # Converts a float to the decimal of exactly the same value, or returns
+  # `Error(NotFinite)` for an infinity or the NaN.
+  #
+  # Few short decimals are floats, so the result can have many digits. For the
+  # shortest decimal that rounds to the float, parse what `F64.inspect` writes.
+  from_f64 : F64 -> Result(Decimal, [NotFinite])
+  from_f64(x) -> if x.is_finite() then Ok(of_finite(x)) else Error(NotFinite)
+  expect Decimal.from_f64(0.375) == Ok(Decimal.of_parts(375, 3))
+  expect Decimal.from_f64(0.1).map(.inspect())
+    == Ok("0.1000000000000000055511151231257827021181583404541015625")
+  expect Decimal.from_str(0.1.inspect()) == Ok(Decimal.of_parts(1, 1))
+  expect Decimal.from_f64(F64.nan) == Error(NotFinite)
+
+  # Returns the nearest `F64`, ties to even. A decimal too large for one gives
+  # an infinity.
+  round_to_f64 : Decimal -> F64
+  round_to_f64(Decimal({coefficient, places})) -> (
+    size = F64.round_of_decimal(coefficient.abs(), places)
+    if coefficient.is_negative() then -size else size
+  )
+  expect Decimal.of_parts(-1, 1).round_to_f64() == -0.1
+  expect Decimal.of_nat(10.pow(400)).round_to_f64() == F64.infinity
+
+  # Returns the digits as an integer, without the point and any zeros at the
+  # end of the decimal places.
+  #
+  # `Decimal.of_parts(d.coefficient(), d.places())` is `d` again.
+  coefficient : Decimal -> Int
+  coefficient(d) -> trimmed(d).coefficient
+  expect Decimal.of_parts(-1250, 2).coefficient() == -125
+  expect Decimal.of_nat(100).coefficient() == 100
+
+  # Returns how many decimal places the number needs.
+  #
+  # Zeros at the end do not count, so 12.50 needs one place.
+  places : Decimal -> Nat
+  places(d) -> trimmed(d).places
+  expect Decimal.of_parts(1250, 2).places() == 1
+  expect Decimal.of_nat(100).places() == 0
+
+  # Returns whether the decimal is below zero.
+  is_negative : Decimal -> Bool
+  is_negative(Decimal({coefficient, *})) -> coefficient.is_negative()
+  expect Decimal.of_int(-1).is_negative() & !Decimal.zero.is_negative()
+
+  # Returns whether the decimal is a whole number.
+  is_integer : Decimal -> Bool
+  is_integer(Decimal({coefficient, places})) ->
+    places == 0 | coefficient.abs() % 10.pow(places) == 0
+  expect Decimal.of_parts(300, 2).is_integer() & !Decimal.of_parts(305, 2).is_integer()
+
+  # Negates the decimal.
+  #
+  # Written `-`, as `-a`. The negation of zero is zero.
+  neg : Decimal -> Decimal
+  neg(Decimal({coefficient, places})) -> Decimal({coefficient: -coefficient, places})
+  expect -Decimal.of_parts(15, 1) == Decimal.of_parts(-15, 1)
+
+  # Returns the distance from zero.
+  abs : Decimal -> Decimal
+  abs(Decimal({coefficient, places})) ->
+    Decimal({coefficient: Int.of_nat(coefficient.abs()), places})
+  expect Decimal.of_parts(-15, 1).abs() == Decimal.of_parts(15, 1)
+
+  # Adds two decimals exactly.
+  #
+  # Written `+`.
+  add : (Decimal, Decimal) -> Decimal
+  add(a, b) -> (
+    (x, y, places) = aligned(a, b)
+    Decimal({coefficient: x + y, places})
+  )
+  expect Decimal.of_parts(1, 1) + Decimal.of_parts(2, 1) == Decimal.of_parts(3, 1)
+  expect Decimal.of_parts(125, 2) + Decimal.of_nat(1) == Decimal.of_parts(225, 2)
+
+  # Subtracts the second decimal from the first exactly.
+  #
+  # Written `-`.
+  sub : (Decimal, Decimal) -> Decimal
+  sub(a, b) -> (
+    (x, y, places) = aligned(a, b)
+    Decimal({coefficient: x - y, places})
+  )
+  expect Decimal.of_nat(1) - Decimal.of_parts(1, 2) == Decimal.of_parts(99, 2)
+
+  # Multiplies two decimals exactly.
+  #
+  # Written `*`. The product can need as many places as both have together, so
+  # a long run of products gains digits until it is rounded.
+  mul : (Decimal, Decimal) -> Decimal
+  mul(Decimal(a), Decimal(b)) ->
+    Decimal({coefficient: a.coefficient * b.coefficient, places: a.places + b.places})
+  expect Decimal.of_parts(15, 1) * Decimal.of_parts(15, 1) == Decimal.of_parts(225, 2)
+
+  # Divides, keeping `places` decimal places. Dividing by zero gives zero.
+  #
+  # The exact quotient is rounded once. There is no `/`, since most quotients
+  # never end: divide as a `Fraction` to round later.
+  divide : (Decimal, Decimal, Nat, Rounding) -> Decimal
+  divide(Decimal(a), Decimal(b), places, rounding) -> (
+    dividend = if b.coefficient.is_negative() then -a.coefficient else a.coefficient
+    divisor = b.coefficient.abs()
+    raised = places + b.places
+    quotient = if raised >= a.places
+      then divide_rounded(dividend * power_of_ten(raised - a.places), divisor, rounding)
+      else divide_rounded(dividend, divisor * 10.pow(a.places - raised), rounding)
+    Decimal({coefficient: quotient, places})
+  )
+  expect Decimal.of_nat(2).divide(Decimal.of_nat(3), 4, HalfEven) == Decimal.of_parts(6667, 4)
+  expect Decimal.of_nat(2).divide(Decimal.of_nat(3), 4, Floor) == Decimal.of_parts(6666, 4)
+  expect Decimal.of_nat(1).divide(Decimal.of_nat(8), 9, HalfEven).inspect() == "0.125"
+  expect Decimal.of_nat(1).divide(Decimal.zero, 4, HalfEven) == Decimal.zero
+
+  # Returns the exact remainder after dividing a whole number of times.
+  #
+  # Written `%`. As for an `Int`, it is never negative and is below the
+  # divisor's distance from zero. Dividing by zero gives the first decimal.
+  mod : (Decimal, Decimal) -> Decimal
+  mod(a, b) -> (
+    (x, y, places) = aligned(a, b)
+    Decimal({coefficient: x % y, places})
+  )
+  expect Decimal.of_parts(75, 1) % Decimal.of_nat(2) == Decimal.of_parts(15, 1)
+  expect Decimal.of_parts(-75, 1) % Decimal.of_nat(2) == Decimal.of_parts(5, 1)
+
+  # Raises the decimal to a power exactly.
+  #
+  # Any decimal to the power 0 is 1, including zero.
+  pow : (Decimal, Nat) -> Decimal
+  pow(Decimal({coefficient, places}), exponent) ->
+    Decimal({coefficient: coefficient.pow(exponent), places: places * exponent})
+  expect Decimal.of_parts(11, 1).pow(2) == Decimal.of_parts(121, 2)
+
+  # Returns the square root, keeping `places` decimal places, or
+  # `Error(Negative)` for a decimal below zero.
+  #
+  # The exact root is rounded once.
+  sqrt : (Decimal, Nat, Rounding) -> Result(Decimal, [Negative])
+  sqrt(Decimal({coefficient, *}), _, _) if coefficient.is_negative() then Error(Negative)
+  sqrt(d, places, rounding) -> Ok(root(d, places, rounding))
+  expect Decimal.of_nat(2).sqrt(5, HalfEven) == Ok(Decimal.of_parts(141421, 5))
+  expect Decimal.of_parts(225, 2).sqrt(5, HalfEven) == Ok(Decimal.of_parts(15, 1))
+  expect Decimal.of_int(-1).sqrt(5, HalfEven) == Error(Negative)
+
+  # Rounds to at most `places` decimal places.
+  #
+  # A decimal that needs no more than that is unchanged.
+  round : (Decimal, Nat, Rounding) -> Decimal
+  round(Decimal(d), places, _) if d.places <= places then Decimal(d)
+  round(Decimal(d), places, rounding) -> Decimal({
+    coefficient: divide_rounded(d.coefficient, 10.pow(d.places - places), rounding), places
+  })
+  expect Decimal.of_parts(2345, 3).round(2, HalfEven) == Decimal.of_parts(234, 2)
+  expect Decimal.of_parts(2345, 3).round(2, HalfAwayFromZero) == Decimal.of_parts(235, 2)
+  expect Decimal.of_parts(-2345, 3).round(0, Floor) == Decimal.of_int(-3)
+
+  # Rounds to an integer.
+  #
+  # Multiply by 100 first to get a price in cents.
+  round_to_int : (Decimal, Rounding) -> Int
+  round_to_int(d, rounding) -> round(d, 0, rounding).coefficient
+  expect Decimal.of_parts(-25, 1).round_to_int(TowardZero) == -2
+  expect (Decimal.of_parts(19995, 3) * Decimal.of_nat(100)).round_to_int(HalfEven) == 2000
+
+  # Compares two decimals by value.
+  compare : (Decimal, Decimal) -> Order
+  compare(a, b) -> (
+    (x, y, _) = aligned(a, b)
+    x.compare(y)
+  )
+  expect Decimal.of_parts(15, 1).compare(Decimal.of_parts(149, 2)) == Gt
+  expect Decimal.of_parts(150, 2) == Decimal.of_parts(15, 1)
+
+  # Returns the smaller of two decimals.
+  min : (Decimal, Decimal) -> Decimal
+  min(a, b) -> if a <= b then a else b
+  expect Decimal.of_parts(15, 1).min(Decimal.one) == Decimal.one
+
+  # Returns the larger of two decimals.
+  max : (Decimal, Decimal) -> Decimal
+  max(a, b) -> if a <= b then b else a
+  expect Decimal.of_parts(15, 1).max(Decimal.one) == Decimal.of_parts(15, 1)
+
+  # Returns the decimal with exactly `places` decimal places, rounded with ties
+  # to even.
+  #
+  # To round another way, call `round` first.
+  to_fixed : (Decimal, Nat) -> Str
+  to_fixed(d, places) -> (
+    Decimal(rounded) = round(d, places, HalfEven)
+    whole = write(rounded.coefficient, rounded.places)
+    zeros = "0".repeat(places - rounded.places)
+    if rounded.places == 0 & places > 0 then "${whole}.${zeros}" else whole.concat(zeros)
+  )
+  expect Decimal.of_parts(15, 1).to_fixed(2) == "1.50"
+  expect Decimal.of_parts(1125, 3).to_fixed(2) == "1.12"
+  expect Decimal.of_nat(3).to_fixed(0) == "3"
+
+  # Returns the hasher after writing the decimal. Equal decimals write the same.
+  hash_into : (Decimal, h) -> h where Hasher(h)
+  hash_into(d, hasher) -> (
+    d = trimmed(d)
+    d.places.hash_into(d.coefficient.hash_into(hasher))
+  )
+
+  # Returns the decimal as text, with as many decimal places as it needs and no
+  # exponent.
+  #
+  # `from_str` reads it back.
+  inspect : Decimal -> Str
+  inspect(d) -> (
+    d = trimmed(d)
+    write(d.coefficient, d.places)
+  )
+  expect Decimal.of_parts(-1250, 2).inspect() == "-12.5"
+  expect "costs ${Decimal.of_parts(5, 2)}" == "costs 0.05"
+)
+
+# Without zeros at the end of its decimal places.
+trimmed : Decimal -> {coefficient: Int, places: Nat}
+trimmed(Decimal({coefficient, places})) -> (
+  (size, places) = without_zeros(coefficient.abs(), places)
+  size = Int.of_nat(size)
+  {coefficient: if coefficient.is_negative() then -size else size, places}
+)
+
+without_zeros : (Nat, Nat) -> (Nat, Nat)
+without_zeros(size, 0) -> (size, 0)
+without_zeros(0, _) -> (0, 0)
+without_zeros(size, places)
+  if size % 10 == 0 then without_zeros(size / 10, places - 1)
+  else (size, places)
+
+# The coefficients of both over the same number of places, and that number.
+aligned : (Decimal, Decimal) -> (Int, Int, Nat)
+aligned(Decimal(a), Decimal(b))
+  if a.places == b.places then (a.coefficient, b.coefficient, a.places)
+  if a.places < b.places then
+    (a.coefficient * power_of_ten(b.places - a.places), b.coefficient, b.places)
+  else (a.coefficient, b.coefficient * power_of_ten(a.places - b.places), a.places)
+
+power_of_ten : Nat -> Int
+power_of_ten(exponent) -> Int.of_nat(10.pow(exponent))
+
+# The digits with a point before the last `places` of them.
+write : (Int, Nat) -> Str
+write(coefficient, 0) -> coefficient.inspect()
+write(coefficient, places) -> (
+  scale = 10.pow(places)
+  size = coefficient.abs()
+  sign = if coefficient.is_negative() then "-" else ""
+  after = (size % scale).inspect()
+  zeros = "0".repeat(places - after.size())
+  "${sign}${size / scale}.${zeros}${after}"
+)
+
+# A finite float is a whole number of units of `2^(exponent - 1075)`.
+of_finite : F64 -> Decimal
+of_finite(x) -> (
+  bits = x.abs().to_bits()
+  field = (bits >> 52).to_nat()
+  fraction = (bits & 0xfffffffffffff).to_nat()
+  units = if field == 0 then fraction else fraction + 0x10000000000000
+  field = field.max(1)
+  size = if field >= 1075
+    then Decimal.of_nat(units.shift_left(field - 1075))
+    else Decimal.of_parts(Int.of_nat(units * 5.pow(1075 - field)), 1075 - field)
+  if x < 0.0 then -size else size
+)
+
+# One more place than asked for decides every rounding but a tie, and a last
+# digit of 1 stands for what an inexact root has beyond it.
+root : (Decimal, Nat, Rounding) -> Decimal
+root(Decimal({coefficient, places: from}), places, rounding) -> (
+  size = coefficient.abs()
+  doubled = (places + 1) * 2
+  (units, exact) = if doubled >= from
+    then (size * 10.pow(doubled - from), True)
+    else (size / 10.pow(from - doubled), size % 10.pow(from - doubled) == 0)
+  floor = integer_root(units)
+  exact = exact & floor * floor == units
+  found = Int.of_nat(floor)
+  (if exact then Decimal.of_parts(found, places + 1)
+   else Decimal.of_parts(found * 10 + 1, places + 2)).round(places, rounding)
+)
+
+integer_root : Nat -> Nat
+integer_root(n) -> root_of_words(n, words(n, 0))
+
+# The root of the upper half of the words gives the upper half of the root's
+# digits, so Newton's method starts close above the root.
+root_of_words : (Nat, Nat) -> Nat
+root_of_words(0, _) -> 0
+root_of_words(n, count) if count <= 1 then settle(n, 0x100000000)
+root_of_words(n, count) -> (
+  dropped = count / 2
+  upper = root_of_words(n.shift_right(dropped * 64), count - dropped)
+  settle(n, (upper + 1).shift_left(dropped * 32))
+)
+
+words : (Nat, Nat) -> Nat
+words(0, count) -> count
+words(n, count) -> words(n.shift_right(64), count + 1)
+
+# Newton's method from a guess at or above the root falls until it arrives.
+settle : (Nat, Nat) -> Nat
+settle(n, guess) -> (
+  next = (guess + n / guess) / 2
+  if next < guess then settle(n, next) else guess
+)
+
+parse_unsigned : List(U8) -> Result(Decimal, [Malformed, TooBig])
+parse_unsigned(bytes) -> (
+  before = digits(bytes, 0, 0)
+  after = before.rest is (
+    ['.', *rest] then digits(rest, before.value, 0)
+    rest then {value: before.value, count: 0, rest}
+  )
+  if before.count + after.count == 0 return Error(Malformed)
+  {value, count: places, rest} = after
+  rest is (
+    [] then Ok(Decimal.of_parts(Int.of_nat(value), places))
+    ['e', *power] | ['E', *power] then scaled(value, places, power)
+    _ then Error(Malformed)
+  )
+)
+
+scaled : (Nat, Nat, List(U8)) -> Result(Decimal, [Malformed, TooBig])
+scaled(value, places, ['-', *power]) ->
+  exponent(power).map(|down| Decimal.of_parts(Int.of_nat(value), places + down))
+scaled(value, places, ['+', *power]) -> exponent(power).map(|up| raised(value, places, up))
+scaled(value, places, power) -> exponent(power).map(|up| raised(value, places, up))
+
+raised : (Nat, Nat, Nat) -> Decimal
+raised(value, places, up) ->
+  Decimal.of_parts(Int.of_nat(value * 10.pow(up - places)), places - up)
+
+digits : (List(U8), Nat, Nat) -> {value: Nat, count: Nat, rest: List(U8)}
+digits([byte, *rest], value, count) if byte.is_ascii_digit() then
+  digits(rest, value * 10 + (byte.to_nat() - '0'), count + 1)
+digits(rest, value, count) -> {value, count, rest}
+
+exponent : List(U8) -> Result(Nat, [Malformed, TooBig])
+exponent(['+', *]) -> Error(Malformed)
+exponent(bytes) -> (
+  power = Nat.from_utf8(bytes)?
+  if power > 9999 then Error(TooBig) else Ok(power)
+)
+
+expect ["5", "+5", "5.", "005.00", "0.5e1", "0.5E+1", "50e-1", "500e-0002"].all(|text|
+  Decimal.from_str(text) == Ok(Decimal.of_nat(5))
+)
+expect ["", "+", "-", ".", "-.", "e1", ".e1", "1e", "1e+", "1e++1", "1e-+1", "--1", "+-1", "1.2.3",
+  " 1", "1 ", "1_000", "1e1.5", "NaN", "Infinity"].all(|text|
+  Decimal.from_str(text) == Error(Malformed)
+)
+expect Decimal.from_str(".5") == Ok(Decimal.of_parts(5, 1))
+expect Decimal.from_str("-0").map(.inspect()) == Ok("0")
+expect Decimal.from_str("1e-10000") == Error(TooBig)
+expect Decimal.from_str("1e9999") == Ok(Decimal.of_nat(10.pow(9999)))
+
+samples : List(Decimal)
+samples = [(0, 0), (0, 3), (1, 0), (-1, 0), (100, 0), (100, 1), (100, 2), (100, 3), (-15, 1), (5, 4), (-120, 4)]
+  .map(|(coefficient, places)| Decimal.of_parts(coefficient, places))
+  .append(Decimal.of_parts(-Int.of_nat(7.pow(90)), 40))
+expect samples.all(|d| Decimal.from_str(d.inspect()) == Ok(d))
+expect samples.all(|d| Decimal.of_parts(d.coefficient(), d.places()) == d)
+expect samples.map(.inspect())
+  == ["0", "0", "1", "-1", "100", "10", "1", "0.1", "-1.5", "0.0005", "-0.012",
+    "-1145047759432104435934012671354514607.7054004823284978858214566372120240027249"]
+expect samples.all(|a| samples.all(|b|
+  (a + b) - b == a & a * b == b * a & (a < b) == (b > a) & (a == b) == (a - b == Decimal.zero)
+))
+
+# A decimal's spelling cannot be told from its hash.
+expect Map.of_list([(Decimal.of_parts(150, 2), "found")]).get(Decimal.of_parts(15, 1)) == Ok("found")
+
+expect Decimal.of_parts(1995, 3).to_fixed(2) == "2.00"
+expect Decimal.of_parts(-1, 3).to_fixed(2) == "0.00"
+expect Decimal.zero.to_fixed(3) == "0.000"
+expect Decimal.of_nat(1200).to_fixed(1) == "1200.0"
+
+expect Decimal.of_nat(6).divide(Decimal.of_parts(-4, 0), 0, HalfEven) == Decimal.of_int(-2)
+expect Decimal.of_parts(1, 6).divide(Decimal.of_nat(4), 2, Ceil) == Decimal.of_parts(1, 2)
+
+# A root that ends in a five is a tie, and one just past it is not.
+expect Decimal.of_parts(25, 2).sqrt(0, HalfEven) == Ok(Decimal.zero)
+expect Decimal.of_parts(2500001, 7).sqrt(0, HalfEven) == Ok(Decimal.one)
+expect Decimal.of_nat(4).sqrt(0, AwayFromZero) == Ok(Decimal.of_nat(2))
+expect Decimal.of_parts(40000000001, 10).sqrt(0, AwayFromZero) == Ok(Decimal.of_nat(3))
+expect Decimal.of_parts(1, 30).sqrt(2, Ceil) == Ok(Decimal.of_parts(1, 2))
+expect Decimal.zero.sqrt(2, Ceil) == Ok(Decimal.zero)
+
+expect [0.0, -0.0].all(|x| Decimal.from_f64(x) == Ok(Decimal.zero))
+expect [1.0, -2.5, 0.1, 1.0e300, F64.largest, F64.smallest_normal, F64.smallest_subnormal].all(|x|
+  Decimal.from_f64(x).map(.round_to_f64()) == Ok(x)
+)

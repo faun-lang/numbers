@@ -1,0 +1,82 @@
+# numbers
+
+Exact decimals and fractions of any size for
+[Faun](https://github.com/faun-lang/faun).
+
+The [documentation](https://faun-lang.github.io/numbers/) lists the API, with
+examples. [`examples/invoice.fn`](examples/invoice.fn) adds tax to a bill and
+splits it without losing a cent, [`examples/pi.fn`](examples/pi.fn) computes pi
+to any number of places, and [`examples/egyptian.fn`](examples/egyptian.fn)
+takes a fraction apart.
+
+## Which to use
+
+- **`Nat` and `Int`,** Faun's own, for whole numbers. They already have any
+  size, so this library adds nothing to them.
+- **`Decimal`** for what people write in decimals: money, rates, measurements.
+- **`Fraction`** where dividing must be exact too, such as in ratios and
+  probabilities. Long sums of fractions can grow very long.
+- **`F64`,** Faun's own, where a tiny error is fine and speed matters.
+
+## Decisions
+
+- **You always say how to round.** `+`, `-` and `*` are exact. Division, square
+  roots and rounding take a number of places and a rounding. There is no
+  default and no setting elsewhere that could change a result.
+- **`Decimal` has no `/`,** since a third has no last digit and an operator
+  could not say where to stop. `Fraction` has one.
+- **1.50 is 1.5.** They are equal, hash alike and are written `1.5`. How many
+  places to show is a choice for output, made with `to_fixed`.
+- **Precision counts decimal places, not significant digits.** That is what
+  prices and tolerances are given in.
+- **Dividing by zero gives zero,** as for every integer in Faun. Test the divisor
+  where zero would be a mistake.
+- **There is no infinity and no NaN,** so every value is a number. Converting an
+  infinite `F64` is an `Error`.
+- **An exponent has a limit when parsing.** `1e999999999` is a few bytes that
+  would fill the memory, so anything past 9999 is `Error(TooBig)`.
+- **Logarithms and trigonometry are left out.** `F64` is right for most uses.
+
+Leaving out trailing zeros follows JavaScript's
+[proposed Decimal](https://github.com/tc39/proposal-decimal), and asking for the
+rounding at each division follows Gleam's
+[bigdecimal](https://bigdecimal.hexdocs.pm/). `limit_denominator` is
+[Python's](https://docs.python.org/3/library/fractions.html).
+
+## Beside Rust's crates
+
+The time this library takes as a multiple of the time
+[bigdecimal](https://docs.rs/bigdecimal) and, for fractions,
+[num-rational](https://docs.rs/num-rational) take, so below 1 is faster. The
+[benchmarks](https://github.com/faun-lang/benchmarks) repository has the
+programs, in `libraries/numbers`.
+
+| Case                                        | Faun / Rust |
+| ------------------------------------------- | ----------- |
+| Divide amounts by exchange rates            | 0.02x       |
+| Add up 1/1 to 1/1000 as fractions           | 0.05x       |
+| Read, multiply and round prices             | 0.21x       |
+| Pi to 1,000 places                          | 1.4x        |
+| Pi to 10,000 places                         | 3.2x        |
+| Read, add and write numbers of 1,000 digits | 16x         |
+
+Numbers of everyday size fit a machine word, and Faun keeps them there.
+bigdecimal computes a hundred digits of every quotient, which is most of the
+first row, and num-rational reduces much larger numbers for each sum. Rust is
+ahead on long numbers, which Faun reads and writes one digit at a time.
+
+## How to add to your project
+
+Each [release](https://github.com/faun-lang/numbers/releases)'s notes give
+the line to add to your package's `uses`.
+
+## Releasing
+
+Push a version tag. The release workflow tests the library, bundles it,
+publishes the bundle on the tag's release, and publishes the documentation
+to GitHub Pages. A breaking change raises the minor version, and anything
+else the patch version.
+
+## License
+
+[Zero-Clause BSD](LICENSE), as Faun is.

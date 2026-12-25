@@ -1,0 +1,48 @@
+# How a value between two others is rounded, and the one division that does it.
+
+export {Rounding, divide_rounded}
+
+# Which of its two neighbours a value between them becomes.
+#
+# - `Floor` picks the lower and `Ceil` the higher.
+# - `TowardZero` drops the extra digits. `AwayFromZero` never does.
+# - `HalfEven` picks the nearer. In the middle, it picks the one whose last
+#   digit is even, so that long sums do not drift.
+# - `HalfAwayFromZero` picks the nearer. In the middle, it picks the one
+#   further from zero, as schools teach and many invoices need.
+Rounding = [Floor, Ceil, TowardZero, AwayFromZero, HalfEven, HalfAwayFromZero]
+
+# Returns the quotient rounded to an integer, or zero when the divisor is zero.
+divide_rounded : (Int, Nat, Rounding) -> Int
+divide_rounded(_, 0, _) -> 0
+divide_rounded(dividend, divisor, rounding) -> (
+  size = dividend.abs()
+  quotient = size / divisor
+  remainder = size % divisor
+  negative = dividend.is_negative()
+  grows = remainder != 0 & (rounding is (
+    Floor then negative
+    Ceil then !negative
+    TowardZero then False
+    AwayFromZero then True
+    HalfEven then (remainder * 2).compare(divisor) is (
+      Lt then False
+      Eq then quotient % 2 == 1
+      Gt then True
+    )
+    HalfAwayFromZero then remainder * 2 >= divisor
+  ))
+  rounded = Int.of_nat(if grows then quotient + 1 else quotient)
+  if negative then -rounded else rounded
+)
+
+halves : Rounding -> List(Int)
+halves(rounding) -> [-6, -5, -4, 4, 5, 6, 10, 15].map(|tenths|
+  divide_rounded(tenths, 10, rounding)
+)
+expect halves(Floor) == [-1, -1, -1, 0, 0, 0, 1, 1]
+expect halves(Ceil) == [0, 0, 0, 1, 1, 1, 1, 2]
+expect halves(TowardZero) == [0, 0, 0, 0, 0, 0, 1, 1]
+expect halves(AwayFromZero) == [-1, -1, -1, 1, 1, 1, 1, 2]
+expect halves(HalfEven) == [-1, 0, 0, 0, 0, 1, 1, 2]
+expect halves(HalfAwayFromZero) == [-1, -1, 0, 0, 1, 1, 1, 2]

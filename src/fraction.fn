@@ -1,0 +1,308 @@
+# Fractions with a numerator and a denominator of any size.
+
+import decimal {Decimal}
+import rounding {Rounding, divide_rounded}
+
+export {Fraction}
+
+# An exact fraction, such as 1/3.
+#
+# Every operation is exact, `/` included. A fraction is always in lowest
+# terms, so 2/4 is 1/2. Adding many fractions with unlike denominators can
+# give very long ones. Where rounding is fine, a `Decimal` stays short.
+Fraction : {numerator: Int, denominator: Nat}.(
+  # The number 0.
+  zero : Fraction
+  zero = of_int(0)
+  expect Fraction.zero.inspect() == "0"
+
+  # The number 1.
+  one : Fraction
+  one = of_int(1)
+  expect Fraction.one.inspect() == "1"
+
+  # Creates the fraction with the given numerator and denominator, in lowest
+  # terms. A denominator of zero gives zero.
+  of_parts : (Int, Int) -> Fraction
+  of_parts(_, 0) -> zero
+  of_parts(numerator, denominator) -> (
+    common = numerator.abs().gcd(denominator.abs())
+    signed = if denominator.is_negative() then -numerator else numerator
+    Fraction({
+      numerator: signed / Int.of_nat(common), denominator: denominator.abs() / common
+    })
+  )
+  expect Fraction.of_parts(6, -4).inspect() == "-3/2"
+  expect Fraction.of_parts(6, 0) == Fraction.zero
+
+  # Parses a fraction from text: two integers around a `/`, or a decimal.
+  #
+  # The denominator takes no sign. Returns `Error(Malformed)` for anything
+  # else, a denominator of zero included, and `Error(TooBig)` where
+  # `Decimal.from_str` does. See also `from_utf8`.
+  from_str : Str -> Result(Fraction, [Malformed, TooBig])
+  from_str(text) -> from_utf8(text.to_utf8())
+  expect Fraction.from_str("-6/8") == Ok(Fraction.of_parts(-3, 4))
+  expect Fraction.from_str("0.75") == Ok(Fraction.of_parts(3, 4))
+  expect Fraction.from_str("1/0") == Error(Malformed)
+
+  # Parses a fraction from bytes, as `from_str` does from text.
+  from_utf8 : List(U8) -> Result(Fraction, [Malformed, TooBig])
+  from_utf8(bytes) -> (
+    bytes.find_index(|byte| byte == '/') is Ok(slash) else return
+      Decimal.from_utf8(bytes).map(of_decimal)
+    numerator = Int.from_utf8(bytes.keep(slash))?
+    digits = bytes.drop(slash + 1)
+    denominator = Nat.from_utf8(digits)?
+    if denominator == 0 | digits is ['+', *] return Error(Malformed)
+    Ok(of_parts(numerator, Int.of_nat(denominator)))
+  )
+  expect Fraction.from_utf8("1/3".to_utf8()) == Ok(Fraction.of_parts(1, 3))
+  expect Fraction.from_utf8([]) == Error(Malformed)
+
+  # Converts a natural to a fraction, which always fits.
+  of_nat : Nat -> Fraction
+  of_nat(n) -> of_int(Int.of_nat(n))
+  expect Fraction.of_nat(3).inspect() == "3"
+
+  # Returns the natural as a fraction in `Ok`. This conversion always succeeds.
+  #
+  # Generic code can require `from_nat` even for types that represent only
+  # some naturals. See also `of_nat`.
+  from_nat : Nat -> Result(Fraction, [])
+  from_nat(n) -> Ok(of_nat(n))
+  expect Fraction.from_nat(3) == Ok(Fraction.of_nat(3))
+
+  # Converts an integer to a fraction, which always fits.
+  of_int : Int -> Fraction
+  of_int(n) -> Fraction({numerator: n, denominator: 1})
+  expect Fraction.of_int(-3).inspect() == "-3"
+
+  # Returns the integer as a fraction in `Ok`. This conversion always succeeds.
+  #
+  # Generic code can require `from_int` even for types that represent only
+  # some integers. See also `of_int`.
+  from_int : Int -> Result(Fraction, [])
+  from_int(n) -> Ok(of_int(n))
+  expect Fraction.from_int(-3) == Ok(Fraction.of_int(-3))
+
+  # Converts a decimal to the fraction of the same value.
+  #
+  # See also `round`, which converts back.
+  of_decimal : Decimal -> Fraction
+  of_decimal(d) -> of_parts(d.coefficient(), Int.of_nat(10.pow(d.places())))
+  expect Fraction.of_decimal(Decimal.of_parts(125, 2)) == Fraction.of_parts(5, 4)
+
+  # Returns the numerator in lowest terms, negative where the fraction is.
+  numerator : Fraction -> Int
+  numerator(f) -> f.numerator
+  expect Fraction.of_parts(6, -4).numerator() == -3
+
+  # Returns the denominator in lowest terms, which is at least 1.
+  denominator : Fraction -> Nat
+  denominator(f) -> f.denominator
+  expect Fraction.of_parts(6, -4).denominator() == 2
+
+  # Returns whether the fraction is below zero.
+  is_negative : Fraction -> Bool
+  is_negative(f) -> f.numerator.is_negative()
+  expect Fraction.of_parts(-1, 2).is_negative() & !Fraction.zero.is_negative()
+
+  # Returns whether the fraction is a whole number.
+  is_integer : Fraction -> Bool
+  is_integer(f) -> f.denominator == 1
+  expect Fraction.of_parts(4, 2).is_integer() & !Fraction.of_parts(1, 2).is_integer()
+
+  # Negates the fraction.
+  #
+  # Written `-`, as `-a`. The negation of zero is zero.
+  neg : Fraction -> Fraction
+  neg(Fraction({numerator, denominator})) ->
+    Fraction({numerator: -numerator, denominator})
+  expect -Fraction.of_parts(1, 2) == Fraction.of_parts(-1, 2)
+
+  # Returns the distance from zero.
+  abs : Fraction -> Fraction
+  abs(Fraction({numerator, denominator})) ->
+    Fraction({numerator: Int.of_nat(numerator.abs()), denominator})
+  expect Fraction.of_parts(-1, 2).abs() == Fraction.of_parts(1, 2)
+
+  # Returns one over the fraction, or zero for zero.
+  reciprocal : Fraction -> Fraction
+  reciprocal(Fraction({numerator: 0, *})) -> zero
+  reciprocal(Fraction({numerator, denominator})) -> (
+    size = Int.of_nat(denominator)
+    Fraction({
+      numerator: if numerator.is_negative() then -size else size,
+      denominator: numerator.abs(),
+    })
+  )
+  expect Fraction.of_parts(-2, 3).reciprocal() == Fraction.of_parts(-3, 2)
+
+  # Adds two fractions.
+  #
+  # Written `+`.
+  add : (Fraction, Fraction) -> Fraction
+  # Knuth, "The Art of Computer Programming", section 4.5.1: only what the
+  # denominators share can divide the sum, so no large product is reduced.
+  add(Fraction(a), Fraction(b)) -> (
+    common = a.denominator.gcd(b.denominator)
+    left = a.denominator / common
+    sum = a.numerator * Int.of_nat(b.denominator / common) + b.numerator * Int.of_nat(left)
+    extra = sum.abs().gcd(common)
+    Fraction({
+      numerator: sum / Int.of_nat(extra), denominator: left * (b.denominator / extra)
+    })
+  )
+  expect Fraction.of_parts(1, 2) + Fraction.of_parts(1, 3) == Fraction.of_parts(5, 6)
+
+  # Subtracts the second fraction from the first.
+  #
+  # Written `-`.
+  sub : (Fraction, Fraction) -> Fraction
+  sub(a, b) -> a + neg(b)
+  expect Fraction.of_parts(1, 2) - Fraction.of_parts(1, 3) == Fraction.of_parts(1, 6)
+
+  # Multiplies two fractions.
+  #
+  # Written `*`.
+  mul : (Fraction, Fraction) -> Fraction
+  # Each numerator can share a factor only with the other's denominator.
+  mul(Fraction(a), Fraction(b)) -> (
+    first = a.numerator.abs().gcd(b.denominator)
+    second = b.numerator.abs().gcd(a.denominator)
+    Fraction({
+      numerator: (a.numerator / Int.of_nat(first)) * (b.numerator / Int.of_nat(second)),
+      denominator: (a.denominator / second) * (b.denominator / first),
+    })
+  )
+  expect Fraction.of_parts(2, 3) * Fraction.of_parts(3, 4) == Fraction.of_parts(1, 2)
+
+  # Divides the first fraction by the second. Dividing by zero gives zero.
+  #
+  # Written `/`.
+  div : (Fraction, Fraction) -> Fraction
+  div(a, b) -> a * reciprocal(b)
+  expect Fraction.of_parts(1, 2) / Fraction.of_parts(1, 3) == Fraction.of_parts(3, 2)
+  expect Fraction.one / Fraction.zero == Fraction.zero
+
+  # Raises the fraction to a power, which can be negative.
+  #
+  # Any fraction to the power 0 is 1, including zero. Zero to a negative power
+  # is zero, as one over zero is.
+  pow : (Fraction, Int) -> Fraction
+  pow(Fraction({numerator, denominator}), exponent) -> (
+    times = exponent.abs()
+    raised = Fraction({
+      numerator: numerator.pow(times), denominator: denominator.pow(times)
+    })
+    if exponent.is_negative() then reciprocal(raised) else raised
+  )
+  expect Fraction.of_parts(2, 3).pow(-2) == Fraction.of_parts(9, 4)
+
+  # Rounds to a decimal with at most `places` decimal places.
+  round : (Fraction, Nat, Rounding) -> Decimal
+  round(Fraction({numerator, denominator}), places, rounding) -> Decimal.of_parts(
+    divide_rounded(numerator * Int.of_nat(10.pow(places)), denominator, rounding), places
+  )
+  expect Fraction.of_parts(2, 3).round(3, HalfEven) == Decimal.of_parts(667, 3)
+  expect Fraction.of_parts(2, 3).round(3, Floor) == Decimal.of_parts(666, 3)
+
+  # Rounds to an integer.
+  round_to_int : (Fraction, Rounding) -> Int
+  round_to_int(Fraction({numerator, denominator}), rounding) ->
+    divide_rounded(numerator, denominator, rounding)
+  expect Fraction.of_parts(-7, 2).round_to_int(Floor) == -4
+  expect Fraction.of_parts(-7, 2).round_to_int(TowardZero) == -3
+
+  # Returns the nearest fraction whose denominator is at most `largest`.
+  #
+  # Of two that are equally near, returns the one with the smaller denominator.
+  # A limit of zero counts as one.
+  limit_denominator : (Fraction, Nat) -> Fraction
+  limit_denominator(f, largest) -> (
+    largest = largest.max(1)
+    if f.denominator <= largest then f
+    else nearest(f, largest, {numerator: 0, denominator: 1}, {numerator: 1, denominator: 0},
+      f.numerator, f.denominator)
+  )
+  expect Fraction.from_str("3.14159265").map(.limit_denominator(1000))
+    == Ok(Fraction.of_parts(355, 113))
+  expect Fraction.from_str("3.14159265").map(.limit_denominator(10))
+    == Ok(Fraction.of_parts(22, 7))
+
+  # Compares two fractions by value.
+  compare : (Fraction, Fraction) -> Order
+  compare(Fraction(a), Fraction(b)) ->
+    (a.numerator * Int.of_nat(b.denominator)).compare(b.numerator * Int.of_nat(a.denominator))
+  expect Fraction.of_parts(1, 3).compare(Fraction.of_parts(1, 2)) == Lt
+
+  # Returns the smaller of two fractions.
+  min : (Fraction, Fraction) -> Fraction
+  min(a, b) -> if a <= b then a else b
+  expect Fraction.of_parts(1, 3).min(Fraction.one) == Fraction.of_parts(1, 3)
+
+  # Returns the larger of two fractions.
+  max : (Fraction, Fraction) -> Fraction
+  max(a, b) -> if a <= b then b else a
+  expect Fraction.of_parts(1, 3).max(Fraction.one) == Fraction.one
+
+  # Returns the hasher after writing the fraction. Equal fractions write the
+  # same.
+  hash_into : (Fraction, h) -> h where Hasher(h)
+  hash_into(f, hasher) -> f.denominator.hash_into(f.numerator.hash_into(hasher))
+
+  # Returns the fraction as text, without a denominator of 1.
+  #
+  # `from_str` reads it back.
+  inspect : Fraction -> Str
+  inspect(Fraction({numerator, denominator: 1})) -> numerator.inspect()
+  inspect(Fraction({numerator, denominator})) -> "${numerator}/${denominator}"
+  expect Fraction.of_parts(3, 4).inspect() == "3/4"
+  expect Fraction.of_parts(8, 4).inspect() == "2"
+)
+
+Convergent = {numerator: Int, denominator: Nat}
+
+# Walks the convergents of the continued fraction. `left / over` is what is
+# still to expand. The nearest is the last convergent within the limit, or the
+# furthest step from the one before it towards the next.
+nearest : (Fraction, Nat, Convergent, Convergent, Int, Nat) -> Fraction
+nearest(f, largest, before, last, left, over) -> (
+  term = left / Int.of_nat(over)
+  next = stepped(before, last, term)
+  if next.denominator <= largest return
+    nearest(f, largest, last, next, Int.of_nat(over), (left - term * Int.of_nat(over)).abs())
+  steps = (largest - before.denominator) / last.denominator
+  between = Fraction(stepped(before, last, Int.of_nat(steps)))
+  last = Fraction(last)
+  if (last - f).abs() <= (between - f).abs() then last else between
+)
+
+stepped : (Convergent, Convergent, Int) -> Convergent
+stepped(before, last, steps) -> {
+  numerator: before.numerator + steps * last.numerator,
+  denominator: before.denominator + steps.abs() * last.denominator,
+}
+
+samples : List(Fraction)
+samples = [(0, 1), (1, 1), (-1, 1), (1, 2), (-1, 2), (5, 6), (-7, 4), (22, 7), (12, 18)]
+  .map(|(numerator, denominator)| Fraction.of_parts(numerator, denominator))
+expect samples.all(|f| Fraction.from_str(f.inspect()) == Ok(f))
+expect samples.all(|a| samples.all(|b|
+  (a + b) - b == a
+    & (b == Fraction.zero | (a / b) * b == a)
+    & (a < b) == (a - b).is_negative()
+    & a + b == Fraction.of_parts(
+      a.numerator() * Int.of_nat(b.denominator()) + b.numerator() * Int.of_nat(a.denominator()),
+      Int.of_nat(a.denominator() * b.denominator()),
+    )
+))
+expect ["1/", "/2", "1/-2", "1/+2", "1/2/3", "1 /2", "0.5/2"].all(|text|
+  Fraction.from_str(text) == Error(Malformed)
+)
+expect Fraction.zero.pow(0) == Fraction.one & Fraction.zero.pow(-1) == Fraction.zero
+expect Fraction.zero.reciprocal() == Fraction.zero
+expect Fraction.of_parts(-22, 7).limit_denominator(3) == Fraction.of_int(-3)
+expect Fraction.of_parts(5, 4).limit_denominator(0) == Fraction.one
+expect Fraction.of_parts(1, 2).limit_denominator(1) == Fraction.zero

@@ -1,0 +1,61 @@
+# Evaluates a line for each result that `check.py` compares:
+#
+#     OPERATION LEFT RIGHT PLACES ROUNDING
+
+package {uses: {numbers: "../src/numbers"}}
+
+import numbers {Decimal, Fraction, Rounding}
+
+rounding_named : Str -> Result(Rounding, [Malformed])
+rounding_named("Floor") -> Ok(Floor)
+rounding_named("Ceil") -> Ok(Ceil)
+rounding_named("TowardZero") -> Ok(TowardZero)
+rounding_named("AwayFromZero") -> Ok(AwayFromZero)
+rounding_named("HalfEven") -> Ok(HalfEven)
+rounding_named("HalfAwayFromZero") -> Ok(HalfAwayFromZero)
+rounding_named(_) -> Error(Malformed)
+
+decimals : (Str, Decimal, Decimal, Nat, Rounding) -> Result(Str, [Malformed, Negative])
+decimals(operation, a, b, places, rounding) -> operation is (
+  "add" then Ok("${a + b}")
+  "sub" then Ok("${a - b}")
+  "mul" then Ok("${a * b}")
+  "mod" then Ok("${a % b}")
+  "divide" then Ok("${a.divide(b, places, rounding)}")
+  "sqrt" then a.sqrt(places, rounding).map(|root| "${root}")
+  "round" then Ok("${a.round(places, rounding)}")
+  "fixed" then Ok(a.to_fixed(places))
+  "compare" then Ok("${a.compare(b)}")
+  "float" then Ok("${a.round_to_f64().to_bits()}")
+  "pow" then Ok("${a.pow(places)}")
+  _ then Error(Malformed)
+)
+
+fractions : (Str, Fraction, Fraction, Nat, Rounding) -> Result(Str, [Malformed])
+fractions(operation, a, b, places, rounding) -> operation is (
+  "f_add" then Ok("${a + b}")
+  "f_sub" then Ok("${a - b}")
+  "f_mul" then Ok("${a * b}")
+  "f_div" then Ok("${a / b}")
+  "f_compare" then Ok("${a.compare(b)}")
+  "f_round" then Ok("${a.round(places, rounding)}")
+  "f_limit" then Ok("${a.limit_denominator(places)}")
+  _ then Error(Malformed)
+)
+
+evaluate : Str -> Result(Str, [Malformed, TooBig, Negative])
+evaluate(line) -> (
+  line.words() is [operation, a, b, places, rounding] else return Error(Malformed)
+  places = Nat.from_str(places)?
+  rounding = rounding_named(rounding)?
+  if operation.starts_with("f_") return
+    fractions(operation, Fraction.from_str(a)?, Fraction.from_str(b)?, places, rounding)
+  decimals(operation, Decimal.from_str(a)?, Decimal.from_str(b)?, places, rounding)
+)
+
+main!(host) -> (
+  host.stdin.read_all!() is Ok(bytes) else return host.exit!(2)
+  Str.from_utf8(bytes) is Ok(text) else return host.exit!(2)
+  text.lines().each!(|line| host.println!(evaluate(line).ok_or("failed")))
+  host.exit!(0)
+)

@@ -1,0 +1,27 @@
+# Exact decimals and fractions of any size.
+
+package {}
+
+import decimal {Decimal}
+import fraction {Fraction}
+import rounding {Rounding}
+
+export {Decimal, Fraction, Rounding}
+
+third : Fraction
+third = Fraction.of_parts(1, 3)
+
+# However a quotient is reached, it rounds the same.
+expect [Floor, Ceil, TowardZero, AwayFromZero, HalfEven, HalfAwayFromZero].all(|rounding|
+  [(1, 3), (-1, 3), (2, 3), (-2, 3), (1, 8), (-3, 8), (0, 7), (7, 0), (5, -8)].all(|(a, b)| (
+    a = Decimal.of_parts(a, 1)
+    b = Decimal.of_parts(b, 3)
+    [0, 1, 2, 5].all(|places|
+      a.divide(b, places, rounding)
+        == (Fraction.of_decimal(a) / Fraction.of_decimal(b)).round(places, rounding)
+    )
+  ))
+)
+expect third.round(2, HalfEven) * Decimal.of_int(3) == Decimal.of_parts(99, 2)
+expect [Decimal.of_parts(15, 1), Decimal.of_parts(25, 2)].sum() == Decimal.of_parts(175, 2)
+expect [third, third, third].sum() == Fraction.one

@@ -1,0 +1,39 @@
+# Computes pi to any number of decimal places.
+#
+#     faun run examples/pi.fn 100
+
+package {uses: {numbers: "../src/numbers"}}
+
+import numbers {Decimal}
+
+Estimate = {a: Decimal, b: Decimal, t: Decimal, p: Decimal}
+
+half : Decimal
+half = Decimal.of_parts(5, 1)
+
+# The Gauss–Legendre method, which doubles the correct digits at each step. Ten
+# places more than asked for take up what rounding loses on the way.
+pi : Nat -> Result(Decimal, [Negative])
+pi(places) -> (
+  kept = places + 10
+  b = half.sqrt(kept, HalfEven)?
+  start = {a: Decimal.one, b, t: Decimal.of_parts(25, 2), p: Decimal.one}
+  Ok(refine(start, kept)?.round(places, TowardZero))
+)
+expect pi(0) == Ok(Decimal.of_nat(3))
+expect pi(50).map(.inspect()) == Ok("3.1415926535897932384626433832795028841971693993751")
+
+refine : (Estimate, Nat) -> Result(Decimal, [Negative])
+refine({a, b, t, p}, places) -> (
+  if (a - b).abs() <= Decimal.of_parts(1, places - 5) return
+    Ok((a + b).pow(2).divide(t * Decimal.of_nat(4), places, HalfEven))
+  mean = ((a + b) * half).round(places, HalfEven)
+  root = (a * b).sqrt(places, HalfEven)?
+  t = (t - p * (a - mean).pow(2)).round(places, HalfEven)
+  refine({a: mean, b: root, t, p: p + p}, places)
+)
+
+main!(host) -> host.try_run!(|{args}| (
+  places = Nat.from_utf8(args.get(1).ok_or("50".to_utf8()))?
+  pi(places)
+))
