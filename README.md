@@ -49,16 +49,16 @@ The time this library takes as a multiple of the time
 [bigdecimal](https://docs.rs/bigdecimal) and, for fractions,
 [num-rational](https://docs.rs/num-rational) take, so below 1 is faster. The
 [benchmarks](https://github.com/faun-lang/benchmarks) repository has the
-programs, in `libraries/numbers`.
+programs, in `libraries/numbers`. Rust is built with link-time optimization.
 
 | Case                                        | Faun / Rust |
 | ------------------------------------------- | ----------- |
 | Divide amounts by exchange rates            | 0.02x       |
 | Add up 1/1 to 1/1000 as fractions           | 0.05x       |
-| Read, multiply and round prices             | 0.21x       |
-| Pi to 1,000 places                          | 1.4x        |
-| Pi to 10,000 places                         | 3.2x        |
-| Read, add and write numbers of 1,000 digits | 16x         |
+| Read, multiply and round prices             | 0.27x       |
+| Pi to 1,000 places                          | 1.6x        |
+| Pi to 10,000 places                         | 3.7x        |
+| Read, add and write numbers of 1,000 digits | 22x         |
 
 Numbers of everyday size fit a machine word, and Faun keeps them there.
 bigdecimal computes a hundred digits of every quotient, which is most of the
