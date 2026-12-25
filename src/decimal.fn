@@ -7,10 +7,9 @@ export {Decimal}
 # A decimal number, such as a price or a measurement, with any number of
 # digits on either side of its point.
 #
-# Sums, differences and products are exact. Division, roots and rounding say
-# how many decimal places to keep and which way to round. A decimal is a
-# value and not a spelling, so 1.50 equals 1.5 and is written `1.5`. Use
-# `to_fixed` to write a set number of places.
+# Sums, differences and products are exact. Division, roots and rounding take
+# the number of decimal places to keep and a `Rounding`. 1.50 and 1.5 are equal,
+# and both are written `1.5`. Use `to_fixed` to write a set number of places.
 #
 # The value is the coefficient over 10 to the power of the places. Trailing
 # zeros may be left in both, so any method that would show them drops them.
@@ -28,7 +27,7 @@ Decimal : {coefficient: Int, places: Nat}.(
   # Creates the decimal with the given digits, of which `places` are after the
   # point.
   #
-  # Two places read a price in cents.
+  # For example, a price in cents has two places.
   of_parts : (Int, Nat) -> Decimal
   of_parts(digits, places) -> Decimal({coefficient: digits, places})
   expect Decimal.of_parts(1999, 2).inspect() == "19.99"
@@ -299,7 +298,8 @@ Decimal : {coefficient: Int, places: Nat}.(
   expect "costs ${Decimal.of_parts(5, 2)}" == "costs 0.05"
 )
 
-# Without zeros at the end of its decimal places.
+# Returns the coefficient and places without zeros at the end of the decimal
+# places.
 trimmed : Decimal -> {coefficient: Int, places: Nat}
 trimmed(Decimal({coefficient, places})) -> (
   (size, places) = without_zeros(coefficient.abs(), places)
@@ -351,8 +351,8 @@ of_finite(x) -> (
   if x < 0.0 then -size else size
 )
 
-# One more place than asked for decides every rounding but a tie, and a last
-# digit of 1 stands for what an inexact root has beyond it.
+# Computes one extra place. If the root is inexact, a digit of 1 is added in
+# place of the digits after that, so it doesn't round as a tie or as exact.
 root : (Decimal, Nat, Rounding) -> Decimal
 root(Decimal({coefficient, places: from}), places, rounding) -> (
   size = coefficient.abs()
@@ -385,7 +385,8 @@ words : (Nat, Nat) -> Nat
 words(0, count) -> count
 words(n, count) -> words(n.shift_right(64), count + 1)
 
-# Newton's method from a guess at or above the root falls until it arrives.
+# Newton's method. From a guess at or above the root, each step is smaller than
+# the last until it reaches the root.
 settle : (Nat, Nat) -> Nat
 settle(n, guess) -> (
   next = (guess + n / guess) / 2
@@ -455,7 +456,7 @@ expect samples.all(|a| samples.all(|b|
   (a + b) - b == a & a * b == b * a & (a < b) == (b > a) & (a == b) == (a - b == Decimal.zero)
 ))
 
-# A decimal's spelling cannot be told from its hash.
+# Equal decimals have the same hash, even with different coefficients.
 expect Map.of_list([(Decimal.of_parts(150, 2), "found")]).get(Decimal.of_parts(15, 1)) == Ok("found")
 
 expect Decimal.of_parts(1995, 3).to_fixed(2) == "2.00"

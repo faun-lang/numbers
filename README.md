@@ -20,22 +20,31 @@ takes a fraction apart.
 
 ## Decisions
 
-- **You always say how to round.** `+`, `-` and `*` are exact. Division, square
-  roots and rounding take a number of places and a rounding. There is no
-  default and no setting elsewhere that could change a result.
-- **`Decimal` has no `/`,** since a third has no last digit and an operator
-  could not say where to stop. `Fraction` has one.
-- **1.50 is 1.5.** They are equal, hash alike and are written `1.5`. How many
-  places to show is a choice for output, made with `to_fixed`.
-- **Precision counts decimal places, not significant digits.** That is what
-  prices and tolerances are given in.
-- **Dividing by zero gives zero,** as for every integer in Faun. Test the divisor
-  where zero would be a mistake.
-- **There is no infinity and no NaN,** so every value is a number. Converting an
-  infinite `F64` is an `Error`.
-- **An exponent has a limit when parsing.** `1e999999999` is a few bytes that
-  would fill the memory, so anything past 9999 is `Error(TooBig)`.
-- **Logarithms and trigonometry are left out.** `F64` is right for most uses.
+`+`, `-` and `*` are exact. When you divide a `Decimal`, take a square root or
+call `round`, you pass the number of decimal places and how to round. These have
+no default, and no setting elsewhere in the program can change a result.
+
+`Decimal` has no `/`. A third has no last digit, and an operator has no way to
+say where to stop. `Fraction` does have `/`.
+
+1.50 and 1.5 are equal, have the same hash and are both written `1.5`. To show a
+fixed number of places, use `to_fixed`. It rounds ties to even, so call `round`
+first to round another way.
+
+You give precision in decimal places instead of significant digits, because that
+is how prices and tolerances are given.
+
+Dividing by zero gives zero, as it does for every integer in Faun. Check the
+divisor first if a zero would be a mistake.
+
+There is no infinity or NaN. Converting an `F64` that is one of them returns
+`Error(NotFinite)`.
+
+When parsing, an exponent past 9999 in either direction returns `Error(TooBig)`.
+Without a limit, a few bytes such as `1e999999999` would fill the memory.
+
+Logarithms and trigonometry aren't included. For most uses, `F64` is the right
+type for them.
 
 Leaving out trailing zeros follows JavaScript's
 [proposed Decimal](https://github.com/tc39/proposal-decimal), and asking for the
