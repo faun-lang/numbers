@@ -11,7 +11,7 @@ export {Decimal, Fraction, Rounding}
 third : Fraction
 third = Fraction.of_parts(1, 3)
 
-# However a quotient is reached, it rounds the same.
+# `Decimal` and `Fraction` round the same quotient in the same way.
 expect [Floor, Ceil, TowardZero, AwayFromZero, HalfEven, HalfAwayFromZero].all(|rounding|
   [(1, 3), (-1, 3), (2, 3), (-2, 3), (1, 8), (-3, 8), (0, 7), (7, 0), (5, -8)].all(|(a, b)| (
     a = Decimal.of_parts(a, 1)

@@ -1,15 +1,17 @@
-# How a value between two others is rounded, and the one division that does it.
+# The ways to round a value, and the division that applies them.
 
 export {Rounding, divide_rounded}
 
-# Which of its two neighbours a value between them becomes.
+# The rule for rounding a value to one of its two neighbours.
 #
 # - `Floor` picks the lower and `Ceil` the higher.
-# - `TowardZero` drops the extra digits. `AwayFromZero` never does.
+# - `TowardZero` picks the one closer to zero, which drops the extra digits.
+#   `AwayFromZero` picks the one further from zero.
 # - `HalfEven` picks the nearer. In the middle, it picks the one whose last
 #   digit is even, so that long sums do not drift.
 # - `HalfAwayFromZero` picks the nearer. In the middle, it picks the one
-#   further from zero, as schools teach and many invoices need.
+#   further from zero. This is the rule taught in schools, and many invoices
+#   need it.
 Rounding = [Floor, Ceil, TowardZero, AwayFromZero, HalfEven, HalfAwayFromZero]
 
 # Returns the quotient rounded to an integer, or zero when the divisor is zero.
